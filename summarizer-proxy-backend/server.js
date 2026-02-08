@@ -12,10 +12,56 @@ app.use((req, res, next) => {
   next();
 });
 
+// #####################################
+
+const DAILY_LIMIT = 5;
+
+// Map<installId, { date: "YYYY-MM-DD", count: number }>
+const usageByInstall = new Map();
+
+function todayKey() {
+  // server timezone; fine for now. Later you can use user timezone if needed.
+  return new Date().toISOString().slice(0, 10);
+}
+
+function checkAndIncrementUsage(installId) {
+  const today = todayKey();
+  const entry = usageByInstall.get(installId);
+
+  if (!entry || entry.date !== today) {
+    usageByInstall.set(installId, { date: today, count: 1 });
+    return { allowed: true, remaining: DAILY_LIMIT - 1 };
+  }
+
+  if (entry.count >= DAILY_LIMIT) {
+    return { allowed: false, remaining: 0 };
+  }
+
+  entry.count += 1;
+  usageByInstall.set(installId, entry);
+  return { allowed: true, remaining: DAILY_LIMIT - entry.count };
+}
+
+// ########################################
+
 app.post("/summarize", async (req, res) => {
-  const { text, title, url } = req.body || {};
+  const { text, title, url, installId } = req.body || {};
   if (!text || typeof text !== "string") {
     return res.status(400).json({ error: "Missing or invalid 'text'." });
+  }
+
+  if (!installId || typeof installId !== "string") {
+  return res.status(400).json({ error: "Missing or invalid 'installId'." });
+  }
+
+  const usage = checkAndIncrementUsage(installId);
+
+  if (!usage.allowed) {
+    return res.status(429).json({
+      error: `Daily limit reached (max ${DAILY_LIMIT} summaries per day).`,
+      limit: DAILY_LIMIT,
+      remaining: usage.remaining
+    });
   }
 
   const apiKey = process.env.OPENAI_API_KEY;
@@ -63,8 +109,11 @@ app.post("/summarize", async (req, res) => {
       data?.output?.[0]?.content?.map(c => c?.text).filter(Boolean).join("\n") ||
       "No summary returned.";
 
-    res.json({ summary });
+    res.json({ summary, remaining: usage.remaining, limit: DAILY_LIMIT });
   } catch (e) {
+    const remain = usageByInstall.get(installId);
+    remain.count -= 1
+    usageByInstall.set(installId,remain)
     res.status(500).json({ error: String(e?.message || e) });
   }
 });

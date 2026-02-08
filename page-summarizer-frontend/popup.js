@@ -48,7 +48,10 @@ btn.addEventListener("click", async () => {
 
     if (!resp?.ok) throw new Error(resp?.error || "Unknown error");
     statusEl.textContent = "Done ✅";
-    outEl.textContent = resp.summary;
+    outEl.textContent = resp.summary +
+      (typeof resp.remaining === "number"
+        ? `\n\nRemaining today: ${resp.remaining}/${resp.limit}`
+        : "");
   } catch (e) {
     statusEl.textContent = "Failed ❌";
     outEl.textContent = String(e?.message || e);
